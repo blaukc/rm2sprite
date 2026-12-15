@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>rm2sprite GUI</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">rm2sprite</span>
+      <span class="subtitle">reMarkable pages → sprite frames</span>
+    </div>
+    <div class="connection">
+      <label>Tablet URL
+        <input id="host" type="text" value="http://10.11.99.1" spellcheck="false">
+      </label>
+      <label>Folder
+        <input id="folderPath" type="text" value="sprites" spellcheck="false">
+      </label>
+      <label>Render scale
+        <input id="scale" type="number" value="2.574" min="0.5" max="4" step="0.001">
+      </label>
+      <button id="refreshDocs" class="btn primary">Load files</button>
+    </div>
+    <div id="status" class="status">Ready</div>
+  </header>
+
+  <main class="layout">
+    <aside class="sidebar">
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Notebooks</h2>
+          <span id="docCount" class="muted"></span>
+        </div>
+        <input id="docSearch" class="search" type="search" placeholder="Filter files…">
+        <div id="docList" class="list doc-list">
+          <div class="empty-small">Click “Load files” to list notebooks from the tablet.</div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Pages</h2>
+          <span id="pageCount" class="muted"></span>
+          <button id="refreshPage" class="btn small" title="Download and render this notebook again from the tablet (R)">↻ Refresh page (R)</button>
+        </div>
+        <div id="pageList" class="page-list">
+          <div class="empty-small">Select a notebook to load its pages.</div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Grid &amp; layout</h2>
+          <button id="resetSettings" class="btn small">Reset</button>
+        </div>
+
+        <div class="field-group">
+          <div class="group-title">Grid cell size (px)</div>
+          <div class="grid-2">
+            <label>Cell width<input data-key="grid_w" type="number" min="1" step="1"></label>
+            <label>Cell height<input data-key="grid_h" type="number" min="1" step="1"></label>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <div class="group-title">Page margins (px)</div>
+          <div class="grid-4">
+            <label>Left<input data-key="margin_left" type="number" step="1"></label>
+            <label>Top<input data-key="margin_top" type="number" step="1"></label>
+            <label>Right<input data-key="margin_right" type="number" step="1"></label>
+            <label>Bottom<input data-key="margin_bottom" type="number" step="1"></label>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <div class="group-title">Start point (grid cells) <span class="hint">click the page to set</span></div>
+          <div class="grid-2">
+            <label>Column<input data-key="start_col" type="number" step="1"></label>
+            <label>Row<input data-key="start_row" type="number" step="1"></label>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <div class="group-title">Sprite size (grid cells)</div>
+          <div class="grid-2">
+            <label>Width<input data-key="sprite_cols" type="number" min="0.1" step="0.5"></label>
+            <label>Height<input data-key="sprite_rows" type="number" min="0.1" step="0.5"></label>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <div class="group-title">Frame layout</div>
+          <div class="grid-2">
+            <label>Number of frames<input data-key="frames" type="number" min="1" step="1"></label>
+            <label>Columns <span class="hint">0 = auto</span><input data-key="columns" type="number" min="0" step="1"></label>
+            <label>Gap X (grid cells)<input data-key="gap_x" type="number" min="0" step="0.1"></label>
+            <label>Gap Y (grid cells)<input data-key="gap_y" type="number" min="0" step="0.1"></label>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <div class="group-title">Animation &amp; download</div>
+          <div class="grid-2">
+            <label>FPS<input data-key="fps" type="number" min="0.5" max="60" step="0.5"></label>
+            <label>Sheet columns <span class="hint">0 = 1 row</span><input data-key="sheet_columns" type="number" min="0" step="1"></label>
+          </div>
+          <label class="download-label">Download format
+            <select id="exportFormat">
+              <option value="sheet" selected>Sprite sheet PNG</option>
+              <option value="sheet_json">Sprite sheet + JSON (.zip)</option>
+              <option value="frames">Individual frames (.zip)</option>
+              <option value="package">Aseprite package (.zip)</option>
+            </select>
+          </label>
+          <button id="exportBtn" class="btn primary wide">Download</button>
+          <div class="hint export-hint">Default downloads spritesheet.png. Other options add JSON metadata and/or individual frame PNGs.</div>
+        </div>
+      </section>
+    </aside>
+
+    <section class="workspace">
+      <section class="panel page-panel">
+        <div class="panel-head">
+          <h2>Page preview</h2>
+          <span id="pageInfo" class="muted"></span>
+          <div class="zoom-controls">
+            <button id="fitPage" class="btn small">Fit</button>
+            <label class="zoom-label">Zoom
+              <input id="zoom" type="range" min="0.05" max="1" step="0.01" value="0.3">
+            </label>
+            <span id="zoomValue" class="muted">30%</span>
+          </div>
+        </div>
+        <div id="pageViewport" class="page-viewport">
+          <div id="emptyPage" class="empty">Select a notebook and page to start.</div>
+          <canvas id="pageCanvas" class="hidden"></canvas>
+        </div>
+      </section>
+
+      <div class="bottom-grid">
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Cutouts</h2>
+            <span id="frameInfo" class="muted"></span>
+          </div>
+          <div id="frameStrip" class="frame-strip">
+            <div class="empty-small">Cutouts appear here.</div>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Animation preview</h2>
+            <span id="animInfo" class="muted"></span>
+          </div>
+          <div class="anim-controls">
+            <button id="playBtn" class="btn primary">Play</button>
+            <button id="prevFrame" class="btn small">◀</button>
+            <button id="nextFrame" class="btn small">▶</button>
+            <span id="frameCounter" class="muted">0 / 0</span>
+          </div>
+          <div class="anim-stage">
+            <canvas id="animCanvas"></canvas>
+          </div>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
