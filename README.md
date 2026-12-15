@@ -34,7 +34,7 @@ This opens a standalone Tkinter window.
 Options:
 
 ```bash
-uv run gui --host http://10.11.99.1 --folder sprites --scale 2.574
+uv run gui --host http://10.11.99.1 --folder sprites --scale 2.573665480427046
 ```
 
 ### Browser GUI
@@ -57,10 +57,10 @@ uv run web --host 127.0.0.1 --port 5057 --no-browser
 |---|---:|---|
 | Tablet URL | `http://10.11.99.1` | USB web interface address |
 | Folder | `sprites` | Notebook folder to list |
-| Render scale | `2.574` | Page width of 1152 px |
+| Render scale | `2.573665480427046` | Page width of 1152 px |
 | Grid cell size | `64` px | One grid square on the page |
 
-At render scale `2.574`, the 18 grid squares across the page are 64 px each.
+At render scale `2.573665480427046`, the 18 grid squares across the page are 64 px each.
 
 ## Features
 
@@ -69,6 +69,8 @@ At render scale `2.574`, the 18 grid squares across the page are 64 px each.
 - Preview the grid, margins, start point, and frame boxes
 - Click the page to set the start point
 - Preview cutout frames and play the animation
+- Scale the animation preview from 25% to 400%
+- Choose Aseprite animation direction: forward, reverse, ping-pong, or ping-pong reverse
 - Set frame size, frame count, columns, gaps, and FPS
 - Refresh the current notebook with the `R` key
 - Download options:

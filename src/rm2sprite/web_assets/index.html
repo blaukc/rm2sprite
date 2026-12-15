@@ -20,7 +20,7 @@
         <input id="folderPath" type="text" value="sprites" spellcheck="false">
       </label>
       <label>Render scale
-        <input id="scale" type="number" value="2.574" min="0.5" max="4" step="0.001">
+        <input id="scale" type="number" value="2.573665480427046" min="0.5" max="4" step="any">
       </label>
       <button id="refreshDocs" class="btn primary">Load files</button>
     </div>
@@ -107,6 +107,14 @@
             <label>FPS<input data-key="fps" type="number" min="0.5" max="60" step="0.5"></label>
             <label>Sheet columns <span class="hint">0 = 1 row</span><input data-key="sheet_columns" type="number" min="0" step="1"></label>
           </div>
+          <label class="download-label">Animation direction
+            <select id="animationDirection">
+              <option value="forward" selected>Forward</option>
+              <option value="reverse">Reverse</option>
+              <option value="pingpong">Ping-pong</option>
+              <option value="pingpong_reverse">Ping-pong reverse</option>
+            </select>
+          </label>
           <label class="download-label">Download format
             <select id="exportFormat">
               <option value="sheet" selected>Sprite sheet PNG</option>
@@ -120,6 +128,8 @@
         </div>
       </section>
     </aside>
+
+    <div id="sidebarSplitter" class="splitter vertical" title="Drag to resize sidebar"></div>
 
     <section class="workspace">
       <section class="panel page-panel">
@@ -140,8 +150,10 @@
         </div>
       </section>
 
+      <div id="pageSplitter" class="splitter horizontal" title="Drag to resize page preview"></div>
+
       <div class="bottom-grid">
-        <section class="panel">
+        <section id="cutoutPanel" class="panel">
           <div class="panel-head">
             <h2>Cutouts</h2>
             <span id="frameInfo" class="muted"></span>
@@ -151,7 +163,9 @@
           </div>
         </section>
 
-        <section class="panel">
+        <div id="bottomSplitter" class="splitter vertical" title="Drag to resize cutouts and animation panels"></div>
+
+        <section id="animationPanel" class="panel">
           <div class="panel-head">
             <h2>Animation preview</h2>
             <span id="animInfo" class="muted"></span>
@@ -161,6 +175,12 @@
             <button id="prevFrame" class="btn small">◀</button>
             <button id="nextFrame" class="btn small">▶</button>
             <span id="frameCounter" class="muted">0 / 0</span>
+          </div>
+          <div class="anim-scale-row">
+            <label class="zoom-label">Scale
+              <input id="animScale" type="range" min="0.25" max="4" step="0.05" value="1">
+            </label>
+            <span id="animScaleValue" class="muted">100%</span>
           </div>
           <div class="anim-stage">
             <canvas id="animCanvas"></canvas>

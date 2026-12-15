@@ -22,6 +22,7 @@ from .core import (
     DEFAULT_HOST,
     DEFAULT_LAYOUT,
     DEFAULT_RENDER_SCALE,
+    animation_sequence,
     build_export,
     compute_frames,
     extract_frame,
@@ -58,6 +59,8 @@ ANIMATION_CANVAS_HEIGHT = 240
 ANIMATION_FRAME_WIDTH = 352
 ANIMATION_FRAME_HEIGHT = 232
 ANIMATION_MAX_UPSCALE = 4.0
+ANIMATION_MIN_SCALE = 0.25
+ANIMATION_MAX_SCALE = 4.0
 
 TEXT_COLOR = "#4b5563"
 ERROR_COLOR = "#dc2626"
@@ -71,6 +74,13 @@ EXPORT_FORMATS = [
     ("Sprite sheet + JSON (.zip)", "sheet_json"),
     ("Individual frames (.zip)", "frames"),
     ("Aseprite package (.zip)", "package"),
+]
+
+ANIMATION_DIRECTION_OPTIONS = [
+    ("Forward", "forward"),
+    ("Reverse", "reverse"),
+    ("Ping-pong", "pingpong"),
+    ("Ping-pong reverse", "pingpong_reverse"),
 ]
 
 FIELD_GROUPS = [
@@ -132,6 +142,11 @@ class Rm2SpriteDesktopApp:
         }
         self.zoom_var = tk.DoubleVar(value=INITIAL_ZOOM)
         self.zoom_value_var = tk.StringVar(value="30%")
+        self.anim_scale_var = tk.DoubleVar(value=1.0)
+        self.anim_scale_value_var = tk.StringVar(value="100%")
+        self.anim_direction_var = tk.StringVar(
+            value=ANIMATION_DIRECTION_OPTIONS[0][0]
+        )
         self.export_format_var = tk.StringVar(value=EXPORT_FORMATS[0][0])
 
         self.documents: list[dict] = []
@@ -142,6 +157,7 @@ class Rm2SpriteDesktopApp:
         self.page_image: Image.Image | None = None
         self.layout_frames: list[dict] = []
         self.preview_frame = 0
+        self.anim_step = 0
         self.frame_photos: list[ImageTk.PhotoImage] = []
         self.frame_widgets: list[tk.Label] = []
         self.page_photo: ImageTk.PhotoImage | None = None
@@ -190,7 +206,7 @@ class Rm2SpriteDesktopApp:
             column=5,
             label="Render scale",
             variable=self.scale_var,
-            width=8,
+            width=18,
         )
 
         self.refresh_docs_btn = ttk.Button(
@@ -344,16 +360,15 @@ class Rm2SpriteDesktopApp:
         ).grid(row=3, column=0, sticky="ew", pady=(4, 0))
 
     def _build_workspace(self, paned: ttk.PanedWindow) -> None:
-        workspace = ttk.Frame(paned)
+        workspace = ttk.PanedWindow(paned, orient="vertical")
         paned.add(workspace, weight=1)
-        workspace.rowconfigure(0, weight=1)
-        workspace.columnconfigure(0, weight=1)
-        self._build_page_panel(workspace)
-        self._build_bottom_panels(workspace)
+        page_frame = self._build_page_panel(workspace)
+        workspace.add(page_frame, weight=1)
+        bottom = self._build_bottom_panels(workspace)
+        workspace.add(bottom, weight=0)
 
-    def _build_page_panel(self, workspace: ttk.Frame) -> None:
-        page_frame = ttk.LabelFrame(workspace, text="Page preview", padding=6)
-        page_frame.grid(row=0, column=0, sticky="nsew")
+    def _build_page_panel(self, parent: ttk.PanedWindow) -> ttk.LabelFrame:
+        page_frame = ttk.LabelFrame(parent, text="Page preview", padding=6)
         page_frame.rowconfigure(1, weight=1)
         page_frame.columnconfigure(0, weight=1)
 
@@ -391,18 +406,18 @@ class Rm2SpriteDesktopApp:
         self.page_canvas.grid(row=1, column=0, sticky="nsew")
         vertical_scroll.grid(row=1, column=1, sticky="ns")
         horizontal_scroll.grid(row=2, column=0, sticky="ew")
+        return page_frame
 
-    def _build_bottom_panels(self, workspace: ttk.Frame) -> None:
-        bottom = ttk.Frame(workspace)
-        bottom.grid(row=1, column=0, sticky="ew", pady=(10, 0))
-        bottom.columnconfigure(0, weight=3)
-        bottom.columnconfigure(1, weight=2)
-        self._build_cutouts_panel(bottom)
-        self._build_animation_panel(bottom)
+    def _build_bottom_panels(self, parent: ttk.PanedWindow) -> ttk.PanedWindow:
+        bottom = ttk.PanedWindow(parent, orient="horizontal")
+        cutouts = self._build_cutouts_panel(bottom)
+        animation = self._build_animation_panel(bottom)
+        bottom.add(cutouts, weight=3)
+        bottom.add(animation, weight=2)
+        return bottom
 
-    def _build_cutouts_panel(self, parent: ttk.Frame) -> None:
+    def _build_cutouts_panel(self, parent: ttk.PanedWindow) -> ttk.LabelFrame:
         panel = ttk.LabelFrame(parent, text="Cutouts", padding=6)
-        panel.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
         panel.rowconfigure(1, weight=1)
         panel.columnconfigure(0, weight=1)
 
@@ -427,10 +442,10 @@ class Rm2SpriteDesktopApp:
                 scrollregion=self.frame_canvas.bbox("all")
             ),
         )
+        return panel
 
-    def _build_animation_panel(self, parent: ttk.Frame) -> None:
+    def _build_animation_panel(self, parent: ttk.PanedWindow) -> ttk.LabelFrame:
         panel = ttk.LabelFrame(parent, text="Animation preview", padding=6)
-        panel.grid(row=0, column=1, sticky="nsew")
         panel.columnconfigure(0, weight=1)
 
         controls = ttk.Frame(panel)
@@ -448,14 +463,62 @@ class Rm2SpriteDesktopApp:
         self.anim_info_label = ttk.Label(controls, text="")
         self.anim_info_label.pack(side="right")
 
+        direction_controls = ttk.Frame(panel)
+        direction_controls.grid(row=1, column=0, sticky="ew", pady=(0, 6))
+        ttk.Label(direction_controls, text="Direction").pack(side="left")
+        self.anim_direction_combo = ttk.Combobox(
+            direction_controls,
+            textvariable=self.anim_direction_var,
+            values=[label for label, _ in ANIMATION_DIRECTION_OPTIONS],
+            state="readonly",
+            width=18,
+        )
+        self.anim_direction_combo.pack(side="left", padx=(6, 0))
+        self.anim_direction_combo.bind(
+            "<<ComboboxSelected>>",
+            lambda _event: self._on_animation_direction_change(),
+        )
+
+        scale_controls = ttk.Frame(panel)
+        scale_controls.grid(row=2, column=0, sticky="ew", pady=(0, 6))
+        ttk.Label(scale_controls, text="Scale").pack(side="left")
+        ttk.Scale(
+            scale_controls,
+            from_=ANIMATION_MIN_SCALE,
+            to=ANIMATION_MAX_SCALE,
+            variable=self.anim_scale_var,
+            command=self._on_animation_scale_change,
+            length=160,
+        ).pack(side="left", padx=(6, 6))
+        ttk.Label(scale_controls, textvariable=self.anim_scale_value_var, width=5).pack(
+            side="left"
+        )
+
+        canvas_holder = ttk.Frame(panel)
+        canvas_holder.grid(row=3, column=0)
+        canvas_holder.columnconfigure(0, weight=1)
+        canvas_holder.rowconfigure(0, weight=1)
         self.anim_canvas = tk.Canvas(
-            panel,
+            canvas_holder,
             width=ANIMATION_CANVAS_WIDTH,
             height=ANIMATION_CANVAS_HEIGHT,
             background=PANEL_BACKGROUND,
             highlightthickness=0,
         )
-        self.anim_canvas.grid(row=1, column=0)
+        vertical_scroll = ttk.Scrollbar(
+            canvas_holder, orient="vertical", command=self.anim_canvas.yview
+        )
+        horizontal_scroll = ttk.Scrollbar(
+            canvas_holder, orient="horizontal", command=self.anim_canvas.xview
+        )
+        self.anim_canvas.configure(
+            yscrollcommand=vertical_scroll.set,
+            xscrollcommand=horizontal_scroll.set,
+        )
+        self.anim_canvas.grid(row=0, column=0, sticky="nsew")
+        vertical_scroll.grid(row=0, column=1, sticky="ns")
+        horizontal_scroll.grid(row=1, column=0, sticky="ew")
+        return panel
 
     # ---------- Events and helper state ----------
 
@@ -547,6 +610,7 @@ class Rm2SpriteDesktopApp:
         config["frames"] = max(1, round(config["frames"]))
         config["columns"] = max(0, round(config["columns"]))
         config["sheet_columns"] = max(0, round(config["sheet_columns"]))
+        config["direction"] = self._selected_animation_direction()
         return config
 
     def reset_settings(self) -> None:
@@ -572,6 +636,7 @@ class Rm2SpriteDesktopApp:
         if self.page_image is None:
             self.layout_frames = []
             self.preview_frame = 0
+            self.anim_step = 0
             return
 
         config = self.get_config()
@@ -580,11 +645,13 @@ class Rm2SpriteDesktopApp:
         )
         if not self.layout_frames:
             self.preview_frame = 0
+            self.anim_step = 0
             self.stop_animation()
         else:
             self.preview_frame = max(
                 0, min(self.preview_frame, len(self.layout_frames) - 1)
             )
+            self._sync_animation_step_to_frame()
 
     # ---------- Documents and pages ----------
 
@@ -745,6 +812,7 @@ class Rm2SpriteDesktopApp:
         self.current_page = page
         self.stop_animation()
         self.preview_frame = 0
+        self.anim_step = 0
         self.page_listbox.selection_clear(0, "end")
         self.page_listbox.selection_set(page_list_index)
 
@@ -786,6 +854,7 @@ class Rm2SpriteDesktopApp:
         self.frame_info_label.configure(text="")
         self.frame_counter_label.configure(text="0 / 0")
         self.anim_info_label.configure(text="")
+        self.anim_step = 0
 
     def _current_zoom(self) -> float:
         try:
@@ -916,6 +985,11 @@ class Rm2SpriteDesktopApp:
             return
         self.stop_animation()
         self.preview_frame = max(0, min(index, len(self.layout_frames) - 1))
+        sequence = self._animation_sequence()
+        try:
+            self.anim_step = sequence.index(self.preview_frame)
+        except ValueError:
+            self.anim_step = 0
         self.render_preview()
         self.draw_animation()
         self.update_frame_selection()
@@ -931,6 +1005,52 @@ class Rm2SpriteDesktopApp:
 
     # ---------- Animation ----------
 
+    def _selected_animation_direction(self) -> str:
+        label = self.anim_direction_var.get()
+        return next(
+            (
+                key
+                for name, key in ANIMATION_DIRECTION_OPTIONS
+                if name == label
+            ),
+            "forward",
+        )
+
+    def _animation_sequence(self) -> list[int]:
+        return animation_sequence(
+            len(self.layout_frames), self._selected_animation_direction()
+        )
+
+    def _sync_animation_step_to_frame(self) -> list[int]:
+        sequence = self._animation_sequence()
+        if not sequence:
+            self.anim_step = 0
+            return sequence
+        if (
+            0 <= self.anim_step < len(sequence)
+            and sequence[self.anim_step] == self.preview_frame
+        ):
+            return sequence
+        try:
+            self.anim_step = sequence.index(self.preview_frame)
+        except ValueError:
+            self.anim_step = 0
+            self.preview_frame = sequence[0]
+        return sequence
+
+    def _on_animation_direction_change(self) -> None:
+        self.stop_animation()
+        sequence = self._animation_sequence()
+        if sequence:
+            self.anim_step = 0
+            self.preview_frame = sequence[0]
+        else:
+            self.anim_step = 0
+        self.render_preview()
+        self.draw_animation()
+        self.update_frame_selection()
+        self.update_info()
+
     def toggle_animation(self) -> None:
         if self.anim_playing:
             self.stop_animation()
@@ -939,6 +1059,8 @@ class Rm2SpriteDesktopApp:
 
     def start_animation(self) -> None:
         if self.anim_playing or self.page_image is None or not self.layout_frames:
+            return
+        if not self._sync_animation_step_to_frame():
             return
         self.anim_playing = True
         self.play_btn.configure(text="Pause")
@@ -966,10 +1088,12 @@ class Rm2SpriteDesktopApp:
         self.anim_job = None
         if not self.anim_playing:
             return
-        if not self.layout_frames:
+        sequence = self._animation_sequence()
+        if not sequence:
             self.stop_animation()
             return
-        self.preview_frame = (self.preview_frame + 1) % len(self.layout_frames)
+        self.anim_step = (self.anim_step + 1) % len(sequence)
+        self.preview_frame = sequence[self.anim_step]
         self.draw_animation()
         self.update_frame_selection()
         self.update_info()
@@ -979,36 +1103,66 @@ class Rm2SpriteDesktopApp:
         if not self.layout_frames:
             return
         self.stop_animation()
-        count = len(self.layout_frames)
-        self.preview_frame = (self.preview_frame + direction) % count
+        sequence = self._sync_animation_step_to_frame()
+        if not sequence:
+            return
+        self.anim_step = (self.anim_step + direction) % len(sequence)
+        self.preview_frame = sequence[self.anim_step]
         self.render_preview()
         self.draw_animation()
         self.update_frame_selection()
         self.update_info()
+
+    def _current_animation_scale(self) -> float:
+        try:
+            value = float(self.anim_scale_var.get() or 1.0)
+        except (tk.TclError, ValueError):
+            value = 1.0
+        return _clamp(value, ANIMATION_MIN_SCALE, ANIMATION_MAX_SCALE)
+
+    def _on_animation_scale_change(self, value: str) -> None:
+        try:
+            scale = float(value)
+        except ValueError:
+            return
+        scale = _clamp(scale, ANIMATION_MIN_SCALE, ANIMATION_MAX_SCALE)
+        self.anim_scale_value_var.set(f"{round(scale * 100)}%")
+        self.draw_animation()
 
     def draw_animation(self) -> None:
         canvas = self.anim_canvas
         canvas.delete("all")
         if self.page_image is None or not self.layout_frames:
             self.anim_photo = None
+            canvas.configure(
+                scrollregion=(0, 0, ANIMATION_CANVAS_WIDTH, ANIMATION_CANVAS_HEIGHT)
+            )
             return
         frame = self.layout_frames[self.preview_frame]
         frame_image = extract_frame(self.page_image, frame)
-        scale = min(
+        fit_scale = min(
             ANIMATION_FRAME_WIDTH / frame["w"],
             ANIMATION_FRAME_HEIGHT / frame["h"],
             ANIMATION_MAX_UPSCALE,
         )
+        scale = fit_scale * self._current_animation_scale()
         width = max(1, round(frame["w"] * scale))
         height = max(1, round(frame["h"] * scale))
         preview = composite_on_checker(frame_image, width, height, 12)
         self.anim_photo = ImageTk.PhotoImage(preview)
-        canvas.create_image(
-            ANIMATION_CANVAS_WIDTH // 2,
-            ANIMATION_CANVAS_HEIGHT // 2,
-            anchor="center",
-            image=self.anim_photo,
-        )
+
+        scroll_width = max(ANIMATION_CANVAS_WIDTH, width)
+        scroll_height = max(ANIMATION_CANVAS_HEIGHT, height)
+        if width <= ANIMATION_CANVAS_WIDTH and height <= ANIMATION_CANVAS_HEIGHT:
+            canvas.create_image(
+                ANIMATION_CANVAS_WIDTH // 2,
+                ANIMATION_CANVAS_HEIGHT // 2,
+                anchor="center",
+                image=self.anim_photo,
+            )
+        else:
+            canvas.create_image(0, 0, anchor="nw", image=self.anim_photo)
+        canvas.configure(scrollregion=(0, 0, scroll_width, scroll_height))
 
     def update_info(self) -> None:
         if self.current_page and self.page_image is not None:

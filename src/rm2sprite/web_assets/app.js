@@ -20,6 +20,13 @@ const DEFAULTS = {
 };
 
 const STORAGE_KEY = "rm2sprite-gui-settings-v1";
+const DIRECTION_STORAGE_KEY = "rm2sprite-gui-direction";
+const ANIMATION_DIRECTIONS = [
+  "forward",
+  "reverse",
+  "pingpong",
+  "pingpong_reverse",
+];
 
 const state = {
   documents: [],
@@ -29,9 +36,12 @@ const state = {
   pageImage: null,
   settings: { ...DEFAULTS },
   zoom: 0.5,
+  animScale: 1,
   pageCacheBust: 0,
   layout: null,
   previewFrame: 0,
+  animationDirection: "forward",
+  animationStep: 0,
   playing: false,
   animationStart: 0,
   animationRequest: null,
@@ -54,6 +64,8 @@ const frameInfoEl = $("frameInfo");
 const frameCounterEl = $("frameCounter");
 const animInfoEl = $("animInfo");
 const animCanvas = $("animCanvas");
+const animScaleInput = $("animScale");
+const animScaleValueEl = $("animScaleValue");
 const playBtn = $("playBtn");
 const hostInput = $("host");
 const folderPathInput = $("folderPath");
@@ -61,6 +73,7 @@ const scaleInput = $("scale");
 const docSearchInput = $("docSearch");
 const exportBtn = $("exportBtn");
 const exportFormatSelect = $("exportFormat");
+const animationDirectionSelect = $("animationDirection");
 const settingInputs = Array.from(document.querySelectorAll("[data-key]"));
 
 function setStatus(message, isError = false) {
@@ -76,6 +89,10 @@ function loadSettings() {
         state.settings[key] = Number(stored[key]);
       }
     }
+    const storedDirection = localStorage.getItem(DIRECTION_STORAGE_KEY);
+    if (ANIMATION_DIRECTIONS.includes(storedDirection)) {
+      state.animationDirection = storedDirection;
+    }
   } catch (_error) {
     // Use defaults if localStorage is not available.
   }
@@ -83,11 +100,20 @@ function loadSettings() {
     const key = input.dataset.key;
     input.value = state.settings[key];
   }
+  animationDirectionSelect.value = state.animationDirection;
 }
 
 function saveSettings() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state.settings));
+  } catch (_error) {
+    // Ignore storage errors.
+  }
+}
+
+function saveDirection() {
+  try {
+    localStorage.setItem(DIRECTION_STORAGE_KEY, state.animationDirection);
   } catch (_error) {
     // Ignore storage errors.
   }
@@ -107,7 +133,20 @@ function getConfig() {
   config.frames = Math.max(1, Math.round(config.frames));
   config.columns = Math.max(0, Math.round(config.columns));
   config.sheet_columns = Math.max(0, Math.round(config.sheet_columns));
+  config.direction = state.animationDirection;
   return config;
+}
+
+function animationSequence(frameCount, direction = state.animationDirection) {
+  if (frameCount <= 0) return [];
+  const forward = Array.from({ length: frameCount }, (_, index) => index);
+  if (direction === "forward") return forward;
+  if (direction === "reverse") return forward.slice().reverse();
+
+  const base =
+    direction === "pingpong_reverse" ? forward.slice().reverse() : forward;
+  if (base.length <= 2) return base;
+  return base.concat(base.slice(1, -1).reverse());
 }
 
 function computeLayout() {
@@ -185,8 +224,31 @@ function refreshLayout() {
   state.layout = computeLayout();
   clampPreviewFrame();
   if (!state.layout || state.layout.frames.length === 0) {
+    state.animationStep = 0;
     stopAnimation();
+  } else {
+    syncAnimationStepToFrame();
   }
+}
+
+function syncAnimationStepToFrame() {
+  const count = state.layout ? state.layout.frames.length : 0;
+  const sequence = animationSequence(count, state.animationDirection);
+  if (sequence.length === 0) {
+    state.animationStep = 0;
+    return sequence;
+  }
+  if (sequence[state.animationStep] === state.previewFrame) {
+    return sequence;
+  }
+  const step = sequence.indexOf(state.previewFrame);
+  if (step < 0) {
+    state.animationStep = 0;
+    state.previewFrame = sequence[0];
+  } else {
+    state.animationStep = step;
+  }
+  return sequence;
 }
 
 function renderAll() {
@@ -416,16 +478,35 @@ function renderFrameStrip() {
 
     card.appendChild(canvas);
     card.appendChild(label);
-    card.addEventListener("click", () => {
-      stopAnimation();
-      state.previewFrame = index;
-      renderPageImage();
-      drawAnimation();
-      updateFrameCounter();
-      highlightFrameCard();
-    });
+    card.addEventListener("click", () => selectPreviewFrame(index));
     frameStripEl.appendChild(card);
   });
+}
+
+function selectPreviewFrame(index) {
+  const count = state.layout ? state.layout.frames.length : 0;
+  if (count === 0) return;
+  stopAnimation();
+  state.previewFrame = Math.max(0, Math.min(index, count - 1));
+  const sequence = animationSequence(count, state.animationDirection);
+  const step = sequence.indexOf(state.previewFrame);
+  state.animationStep = step >= 0 ? step : 0;
+  renderPageImage();
+  drawAnimation();
+  updateFrameCounter();
+  highlightFrameCard();
+}
+
+function stepPreviewFrame(direction) {
+  const count = state.layout ? state.layout.frames.length : 0;
+  if (count === 0) return;
+  stopAnimation();
+  const sequence = syncAnimationStepToFrame();
+  if (sequence.length === 0) return;
+  state.animationStep =
+    (state.animationStep + direction + sequence.length) % sequence.length;
+  state.previewFrame = sequence[state.animationStep];
+  renderAll();
 }
 
 function highlightFrameCard() {
@@ -478,7 +559,8 @@ function drawAnimation() {
   }
 
   const frame = layout.frames[state.previewFrame] || layout.frames[0];
-  const scale = Math.min(360 / frame.w, 280 / frame.h, 3);
+  const fitScale = Math.min(360 / frame.w, 280 / frame.h, 3);
+  const scale = fitScale * state.animScale;
   const width = Math.max(1, Math.round(frame.w * scale));
   const height = Math.max(1, Math.round(frame.h * scale));
   initCanvasSize(animCanvas, width, height);
@@ -494,9 +576,11 @@ function currentFps() {
 function startAnimation() {
   if (state.playing) return;
   if (!state.layout || state.layout.frames.length === 0) return;
+  const sequence = syncAnimationStepToFrame();
+  if (sequence.length === 0) return;
   state.playing = true;
   playBtn.textContent = "Pause";
-  const elapsed = (state.previewFrame * 1000) / currentFps();
+  const elapsed = (state.animationStep * 1000) / currentFps();
   state.animationStart = performance.now() - elapsed;
   state.animationRequest = requestAnimationFrame(animationTick);
 }
@@ -518,10 +602,17 @@ function animationTick(timestamp) {
     return;
   }
 
+  const sequence = animationSequence(frames.length, state.animationDirection);
+  if (sequence.length === 0) {
+    stopAnimation();
+    return;
+  }
   const elapsed = timestamp - state.animationStart;
-  const index = Math.floor(elapsed / (1000 / currentFps())) % frames.length;
-  if (index !== state.previewFrame) {
-    state.previewFrame = index;
+  const step = Math.floor(elapsed / (1000 / currentFps())) % sequence.length;
+  const frameIndex = sequence[step];
+  state.animationStep = step;
+  if (frameIndex !== state.previewFrame) {
+    state.previewFrame = frameIndex;
     drawAnimation();
     updateFrameCounter();
     highlightFrameCard();
@@ -631,7 +722,10 @@ async function loadDocument(doc, options = {}) {
 
   try {
     const host = hostInput.value.trim() || "http://10.11.99.1";
-    const scale = Math.max(0.5, Math.min(4, parseFloat(scaleInput.value) || 2.574));
+    const scale = Math.max(
+      0.5,
+      Math.min(4, parseFloat(scaleInput.value) || 2.573665480427046),
+    );
     const data = await fetchJson("/api/load_document", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -743,6 +837,7 @@ function selectPage(page) {
   state.currentPage = page;
   state.pageImage = null;
   state.previewFrame = 0;
+  state.animationStep = 0;
   stopAnimation();
   highlightPageCard();
   renderPageImage();
@@ -837,6 +932,90 @@ async function exportForAseprite() {
   }
 }
 
+function bindSplitter(splitter, onStart, onMove) {
+  if (!splitter) return;
+  let dragging = false;
+  let startX = 0;
+  let startY = 0;
+
+  splitter.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    dragging = true;
+    startX = event.clientX;
+    startY = event.clientY;
+    splitter.setPointerCapture(event.pointerId);
+    splitter.classList.add("dragging");
+    document.body.classList.add("resizing");
+    onStart();
+  });
+
+  splitter.addEventListener("pointermove", (event) => {
+    if (!dragging) return;
+    onMove(event.clientX - startX, event.clientY - startY);
+  });
+
+  const finish = (event) => {
+    if (!dragging) return;
+    dragging = false;
+    splitter.classList.remove("dragging");
+    document.body.classList.remove("resizing");
+    try {
+      splitter.releasePointerCapture(event.pointerId);
+    } catch (_error) {
+      // The pointer capture may already be released.
+    }
+  };
+  splitter.addEventListener("pointerup", finish);
+  splitter.addEventListener("pointercancel", finish);
+}
+
+function setupSplitters() {
+  const sidebar = document.querySelector(".sidebar");
+  const animationPanel = $("animationPanel");
+  const pageViewport = $("pageViewport");
+  let sidebarStart = 0;
+  let animationStart = 0;
+  let pageStart = 0;
+
+  bindSplitter(
+    $("sidebarSplitter"),
+    () => {
+      sidebarStart = sidebar.getBoundingClientRect().width;
+    },
+    (dx) => {
+      const maxWidth = Math.min(650, window.innerWidth * 0.6);
+      const width = Math.max(260, Math.min(maxWidth, sidebarStart + dx));
+      sidebar.style.width = `${width}px`;
+    },
+  );
+
+  bindSplitter(
+    $("bottomSplitter"),
+    () => {
+      animationStart = animationPanel.getBoundingClientRect().width;
+    },
+    (dx) => {
+      const parentWidth = animationPanel.parentElement.clientWidth;
+      const maxWidth = Math.max(220, Math.min(650, parentWidth - 190));
+      const width = Math.max(220, Math.min(maxWidth, animationStart - dx));
+      animationPanel.style.width = `${width}px`;
+    },
+  );
+
+  bindSplitter(
+    $("pageSplitter"),
+    () => {
+      pageStart = pageViewport.getBoundingClientRect().height;
+    },
+    (_dx, dy) => {
+      const maxHeight = Math.max(160, window.innerHeight * 0.8);
+      const height = Math.max(160, Math.min(maxHeight, pageStart + dy));
+      pageViewport.style.height = `${height}px`;
+    },
+  );
+}
+
 function bindEvents() {
   $("refreshDocs").addEventListener("click", refreshDocuments);
   $("refreshPage").addEventListener("click", refreshCurrentDocument);
@@ -876,7 +1055,7 @@ function bindEvents() {
       state.settings[key] = Number.isFinite(value) ? value : DEFAULTS[key];
       saveSettings();
       if (key === "fps" && state.playing) {
-        const elapsed = (state.previewFrame * 1000) / currentFps();
+        const elapsed = (state.animationStep * 1000) / currentFps();
         state.animationStart = performance.now() - elapsed;
       }
       renderAll();
@@ -900,6 +1079,15 @@ function bindEvents() {
   $("fitPage").addEventListener("click", () => {
     fitZoom();
     renderPageImage();
+  });
+
+  animScaleInput.addEventListener("input", () => {
+    const value = parseFloat(animScaleInput.value);
+    state.animScale = Number.isFinite(value)
+      ? Math.max(0.25, Math.min(4, value))
+      : 1;
+    animScaleValueEl.textContent = `${Math.round(state.animScale * 100)}%`;
+    drawAnimation();
   });
 
   pageCanvas.addEventListener("click", (event) => {
@@ -931,19 +1119,19 @@ function bindEvents() {
     }
   });
 
-  $("prevFrame").addEventListener("click", () => {
-    if (!state.layout || state.layout.frames.length === 0) return;
-    stopAnimation();
-    const count = state.layout.frames.length;
-    state.previewFrame = (state.previewFrame - 1 + count) % count;
-    renderAll();
-  });
+  $("prevFrame").addEventListener("click", () => stepPreviewFrame(-1));
+  $("nextFrame").addEventListener("click", () => stepPreviewFrame(1));
 
-  $("nextFrame").addEventListener("click", () => {
-    if (!state.layout || state.layout.frames.length === 0) return;
+  animationDirectionSelect.addEventListener("change", () => {
+    state.animationDirection = animationDirectionSelect.value;
+    saveDirection();
     stopAnimation();
-    const count = state.layout.frames.length;
-    state.previewFrame = (state.previewFrame + 1) % count;
+    const count = state.layout ? state.layout.frames.length : 0;
+    if (count > 0) {
+      const sequence = animationSequence(count, state.animationDirection);
+      state.animationStep = 0;
+      state.previewFrame = sequence[0];
+    }
     renderAll();
   });
 
@@ -953,8 +1141,11 @@ function bindEvents() {
 function init() {
   loadSettings();
   bindEvents();
+  setupSplitters();
   zoomValueEl.textContent = `${Math.round(state.zoom * 100)}%`;
   zoomInput.value = state.zoom;
+  animScaleInput.value = state.animScale;
+  animScaleValueEl.textContent = `${Math.round(state.animScale * 100)}%`;
   renderAll();
   refreshDocuments();
 }

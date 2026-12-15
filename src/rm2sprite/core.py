@@ -21,10 +21,11 @@ from PIL import Image
 
 DEFAULT_HOST = "http://10.11.99.1"
 DEFAULT_FOLDER = "sprites"
-# rmc writes SVG pages at 72 DPI. At 226 DPI the page is 1404 px wide.
+# rmc writes SVG pages at 72 DPI. Its page bounding box is 1405 screen units
+# wide (inclusive -702..702) at 226 DPI.
 # The page has 18 grid squares across. 18 * 64 = 1152 px wide.
-# Render scale = 1152 / (1404 * 72 / 226) = 2.5736.
-DEFAULT_RENDER_SCALE = 2.574
+# Render scale = 1152 / (1405 * 72 / 226) = 2.573665480427046...
+DEFAULT_RENDER_SCALE = 2.573665480427046
 
 DEFAULT_LAYOUT = {
     "grid_w": 64,
@@ -51,6 +52,38 @@ EXPORT_FORMAT_ALIASES = {"aseprite": "package"}
 SUPPORTED_EXPORT_FORMATS = {"sheet", "sheet_json", "frames", "package"}
 PNG_MIME_TYPE = "image/png"
 ZIP_MIME_TYPE = "application/zip"
+
+DEFAULT_ANIMATION_DIRECTION = "forward"
+ANIMATION_DIRECTIONS = ("forward", "reverse", "pingpong", "pingpong_reverse")
+
+
+def normalize_animation_direction(direction: str | None) -> str:
+    """Validate an Aseprite animation direction string."""
+    value = str(direction or DEFAULT_ANIMATION_DIRECTION).strip().lower()
+    if value not in ANIMATION_DIRECTIONS:
+        raise ValueError(
+            f"Unknown animation direction: {direction}. "
+            f"Use one of: {', '.join(ANIMATION_DIRECTIONS)}."
+        )
+    return value
+
+
+def animation_sequence(frame_count: int, direction: str = DEFAULT_ANIMATION_DIRECTION) -> list[int]:
+    """Return frame indices in Aseprite playback order for a looping tag."""
+    direction = normalize_animation_direction(direction)
+    if frame_count <= 0:
+        return []
+
+    forward = list(range(frame_count))
+    if direction == "forward":
+        return forward
+    if direction == "reverse":
+        return forward[::-1]
+
+    base = forward if direction == "pingpong" else forward[::-1]
+    if len(base) <= 2:
+        return base
+    return base + base[1:-1][::-1]
 
 
 # ---------- Tablet USB web interface ----------
@@ -481,6 +514,7 @@ def _build_metadata(
     sheet: Image.Image,
     frame_count: int,
     json_frames: list[dict],
+    direction: str = DEFAULT_ANIMATION_DIRECTION,
 ) -> bytes:
     metadata = {
         "frames": json_frames,
@@ -496,7 +530,7 @@ def _build_metadata(
                     "name": "animation",
                     "from": 0,
                     "to": frame_count - 1,
-                    "direction": "forward",
+                    "direction": normalize_animation_direction(direction),
                 }
             ],
         },
@@ -547,6 +581,7 @@ def build_export(
     duration_ms = max(1, round(1000.0 / fps))
     requested_columns = int(float(config.get("sheet_columns", 0) or 0))
     sheet_columns = _sheet_columns(len(frames), requested_columns)
+    direction = normalize_animation_direction(config.get("direction"))
 
     sheet, frame_pngs, json_frames = _build_sheet_and_frames(
         image=image,
@@ -562,6 +597,6 @@ def build_export(
     if normalized_format == "sheet":
         return sheet_png, filename, PNG_MIME_TYPE, frame_count
 
-    metadata_bytes = _build_metadata(sheet, frame_count, json_frames)
+    metadata_bytes = _build_metadata(sheet, frame_count, json_frames, direction)
     zip_bytes = _build_zip(sheet_png, metadata_bytes, frame_pngs, normalized_format)
     return zip_bytes, filename, ZIP_MIME_TYPE, frame_count
